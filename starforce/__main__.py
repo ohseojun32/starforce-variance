@@ -11,6 +11,34 @@ N, SEED_CUR, SEED_PITY = 300_000, 11, 22   # README 표와 같은 반복 횟수�
 BUDGETS = (60, 70, 80, 90, 100, 120, 160)
 
 
+def max_drop(level, price, start, event="none", protect=False):
+    """20억부터 현행 비용의 99.5% 지점까지 1억 간격으로 본 22성 달성률 최대 하락폭(%p)과 그 예산."""
+    import numpy as np
+    from .simulate import simulate
+    c = np.sort(simulate(level, price, None, event, protect, n=N, seed=SEED_CUR))
+    t = np.sort(simulate(level, price, "all", event, protect, n=N, seed=SEED_PITY, start=start))
+    b = np.arange(20, int(np.percentile(c, 99.5)) + 1)
+    d = (np.searchsorted(t, b, side="right") - np.searchsorted(c, b, side="right")) / N * 100
+    return -d.min(), int(b[d.argmin()]), int(b[-1])
+
+
+def show_drop(a):
+    for s in (1.0, 1.5, 2.0):
+        drop, at, hi = max_drop(a.level, a.price, s, a.event, a.protect)
+        print(f"시작 {s:g}/p: 20~{hi}억을 1억 간격으로 비교한 관측 최대 하락 {drop:.1f}%p ({at}억)")
+
+
+def robust(a):
+    """복구 비용 민감도: 장비 시세 5~20억에서 1.5/p, 2/p의 기준 통과 여부."""
+    print(f"[복구 비용 민감도] {a.level}제·몬테카를로 {N:,}회·시드 {SEED_CUR}/{SEED_PITY}·기준: 배율 ≤1.2, 하락 ≤5%p")
+    for price in (5, 10, 15, 20):
+        for s in (1.5, 2.0):
+            r = analyze(a.level, price, "all", a.event, a.protect, s)
+            drop, at, hi = max_drop(a.level, price, s, a.event, a.protect)
+            ok = "통과" if r.alpha <= 1.2 and drop <= 5 else "탈락"
+            print(f"시세 {price:>2}억 · 시작 {s:g}/p · ×{r.alpha:.3f} · 최대 하락 {drop:.1f}%p ({at}억) · {ok}")
+
+
 def compare(a):
     """README 결론표 재현. 몬테카를로 30만 회, 시드 현행 11 / 천장안 22."""
     from .simulate import attainment, simulate, summarize
@@ -31,6 +59,7 @@ def compare(a):
             print(f"{name:<14} ×{mult:.3f} {s['sd']:>8.1f} {s['p99']:>6.1f} {s['cvar95']:>6.1f}  "
                   + " ".join(f"{x:>5.1f}" for x in att) + f"  {sink:>6.1f} {cop:>6.2f}")
 
+    show_drop(a)
     show("시작 시점 비교 (전 구간)", [row("현행", None, 1.0)] +
          [row(f"시작 {s:g}/p", "all", s) for s in (1.0, 1.5, 2.0)])
     show("적용 범위 비교 (시작 1/p)", [row("현행", None, 1.0), row("전 구간", "all", 1.0), row("두 구간", "two", 1.0)])
@@ -47,6 +76,7 @@ def main():
     ap.add_argument("--start", type=float, default=2.0,
                     help="천장 시작 시점: 실패가 round(start/p)회 쌓인 다음 시도부터 보정 (기본 2 = 선정안, 1 = 초기안)")
     ap.add_argument("--compare", action="store_true", help="README 결론표 재현: 시작 시점 비교 + 적용 범위 비교")
+    ap.add_argument("--robust", action="store_true", help="복구 비용(장비 시세 5~20억) 민감도: 후보 선별 기준 통과 여부")
     ap.add_argument("--starts-plot", action="store_true", help="천장 시작 시점별 예산-달성률 그래프")
     ap.add_argument("--range", choices=("p10-p90", "p25-p75"), default="p10-p90", help="편차 범위 막대")
     ap.add_argument("--cumulative", action="store_true", help="누적 기대비용으로 보기")
@@ -54,6 +84,12 @@ def main():
     ap.add_argument("--budget", action="store_true", help="예산별 22성 달성률 그래프")
     ap.add_argument("--out", help="그래프 저장 경로(png). 생략하면 창으로 띄움")
     a = ap.parse_args()
+    if a.compare:
+        compare(a)
+        return
+    if a.robust:
+        robust(a)
+        return
 
     if a.price % 5:
         print("참고: 장비 시세는 5억 단위를 권장해요.")
@@ -70,9 +106,6 @@ def main():
         print(f"{s:>3}→{s + 1:<3} {res.base_mean[k]:>10.2f} {np.sqrt(res.base_var[k]):>9.2f}"
               f" {res.imp_mean[k]:>10.2f} {np.sqrt(res.imp_var[k]):>9.2f}")
 
-    if a.compare:
-        compare(a)
-        return
     if a.grid:
         fig = plot_grid(scope=a.scope, event=a.event, cumulative=a.cumulative, protect=a.protect)
     elif a.budget:
