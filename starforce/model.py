@@ -25,6 +25,9 @@ RECOVERY_COPIES = np.array([1, 1, 1, 1, 2, 2, 3])
 LEVELS = (150, 180, 200, 250)
 SCOPES = {"all": tuple(range(7)), "two": (4, 6), "low": (0, 1, 2)}
 
+# 썬데이 메이플: (파괴 확률 배율, 시도비 배율). 파괴 감소는 21성 이하 강화에 적용
+EVENTS = {"none": (1.0, 1.0), "destroy": (0.7, 1.0), "cost": (1.0, 0.7), "shining": (0.7, 0.7)}
+
 
 def attempt_cost(level: int, stage: int) -> float:
     """1회 강화 시도비 (억 메소). 넥슨 공식 산식이 아닌 추정 산식."""
@@ -55,6 +58,15 @@ def soft_pity_moments(p: float, tol: float = 1e-14) -> tuple[float, float]:
     return e1, e2 - e1 * e1
 
 
+def stage_inputs(level: int, price: float, event: str = "none", protect: bool = False):
+    """단계별 (성공 확률, 보정 대상 시도비, 파괴 방지 추가비, 실패 중 파괴 비율, 복구비)."""
+    dm, cm = EVENTS[event]
+    base = np.array([attempt_cost(level, s) for s in STAGES])
+    prot = np.array([protect and k in PROTECT_STAGES for k in range(7)])
+    d = np.where(prot, 0.0, DESTROY * dm)
+    return SUCCESS, base * cm, np.where(prot, 2 * base, 0.0), d / (1 - SUCCESS), RECOVERY_COPIES * price
+
+
 def stage_cost_moments(c: float, r: float, q: float, eg: float, vg: float) -> tuple[float, float]:
     """단계 비용 C = c*G + r*B 의 평균과 분산."""
     mean = c * eg + r * q * (eg - 1)
@@ -73,6 +85,8 @@ class Result:
     base_var: np.ndarray = field(repr=False)
     imp_mean: np.ndarray = field(repr=False)
     imp_var: np.ndarray = field(repr=False)
+    sink: tuple[float, float] = (0.0, 0.0)     # 시도비로 소각되는 메소 (현행, 개선), 완료 경로당
+    copies: tuple[float, float] = (0.0, 0.0)   # 복구용 장비 소모 개수 (현행, 개선)
 
     @property
     def total_mean(self) -> float:
@@ -83,29 +97,36 @@ class Result:
         return float(np.sqrt(self.base_var.sum())), float(np.sqrt(self.imp_var.sum()))
 
 
-def analyze(level: int = 200, price: float = 5.0, scope: str | tuple[int, ...] = "all") -> Result:
+PROTECT_STAGES = (0, 1, 2)  # 15→16, 16→17, 17→18성 파괴 방지 (기본 시도비의 200% 추가)
+
+
+def analyze(level: int = 200, price: float = 5.0, scope: str | tuple[int, ...] = "all",
+            event: str = "none", protect: bool = False) -> Result:
     """레벨, 장비 시세(억), 천장 적용 구간을 받아 현행과 개선안을 계산한다.
 
-    개선안의 시도비 배율 alpha는 15→22성 기대 총비용이 현행과 같도록 정한다.
+    개선안의 시도비 배율 alpha는 같은 이벤트 조건에서 15→22성 기대 총비용이 현행과 같도록 정한다.
     """
     idx = SCOPES[scope] if isinstance(scope, str) else tuple(scope)
-    p, q = SUCCESS, DESTROY / (1 - SUCCESS)
-    c = np.array([attempt_cost(level, s) for s in STAGES])
-    r = RECOVERY_COPIES * price
+    p, c, extra, q, r = stage_inputs(level, price, event, protect)
 
-    base = [stage_cost_moments(c[k], r[k], q[k], *geometric_moments(p[k])) for k in range(7)]
+    base = [stage_cost_moments(c[k] + extra[k], r[k], q[k], *geometric_moments(p[k])) for k in range(7)]
     soft = [soft_pity_moments(p[k]) if k in idx else geometric_moments(p[k]) for k in range(7)]
 
     target = sum(m for m, _ in base)
-    penalty = sum(r[k] * q[k] * (soft[k][0] - 1) for k in range(7))
+    fixed = sum(extra[k] * soft[k][0] + r[k] * q[k] * (soft[k][0] - 1) for k in range(7))
     rest = sum(c[k] * soft[k][0] for k in range(7) if k not in idx)
-    alpha = (target - penalty - rest) / sum(c[k] * soft[k][0] for k in idx)
+    alpha = (target - fixed - rest) / sum(c[k] * soft[k][0] for k in idx)
 
-    imp = [stage_cost_moments(c[k] * (alpha if k in idx else 1), r[k], q[k], *soft[k]) for k in range(7)]
+    imp = [stage_cost_moments(c[k] * (alpha if k in idx else 1) + extra[k], r[k], q[k], *soft[k]) for k in range(7)]
+    eg0 = np.array([1 / x for x in p])
+    eg1 = np.array([s[0] for s in soft])
+    a_vec = np.array([alpha if k in idx else 1.0 for k in range(7)])
     return Result(
         level=level, price=price, scope=idx, alpha=float(alpha),
         base_mean=np.array([m for m, _ in base]), base_var=np.array([v for _, v in base]),
         imp_mean=np.array([m for m, _ in imp]), imp_var=np.array([v for _, v in imp]),
+        sink=(float(((c + extra) * eg0).sum()), float(((a_vec * c + extra) * eg1).sum())),
+        copies=(float((RECOVERY_COPIES * q * (eg0 - 1)).sum()), float((RECOVERY_COPIES * q * (eg1 - 1)).sum())),
     )
 
 

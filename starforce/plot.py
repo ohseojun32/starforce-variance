@@ -1,4 +1,4 @@
-"""그래프: 단계별 기대비용(±1σ), 레벨×시세 비교, 예산별 달성률."""
+"""그래프: 단계별 비용 편차 범위와 중앙값, 레벨×시세 비교, 예산별 달성률."""
 from __future__ import annotations
 
 import matplotlib
@@ -7,9 +7,10 @@ import numpy as np
 from matplotlib import font_manager
 
 from .model import LEVELS, STAGES, analyze
-from .simulate import attainment, simulate
+from .simulate import attainment, simulate, simulate_stages, spread
 
-CUR, IMP = "#b9bdc6", "#1f6feb"
+CUR, IMP = "#aeb3bd", "#1f6feb"
+EVENT_LABEL = {"none": "썬데이 없음", "destroy": "파괴 30%↓", "cost": "비용 30%↓", "shining": "샤이닝"}
 
 
 def use_korean_font() -> bool:
@@ -27,51 +28,68 @@ KO = use_korean_font()
 T = (lambda ko, en: ko) if KO else (lambda ko, en: en)
 
 
-def plot_stages(level=200, price=5.0, scope="all", cumulative=False, ax=None):
-    """x축 스타포스 단계, y축 단계별(또는 누적) 기대비용과 ±1σ."""
-    res = analyze(level, price, scope)
-    bm, im = res.base_mean, res.imp_mean
-    bs, isd = np.sqrt(res.base_var), np.sqrt(res.imp_var)
+def plot_stages(level=200, price=5.0, scope="all", event="none", cumulative=False,
+                lo=10, hi=90, n=100_000, ax=None, protect=False):
+    """x축 스타포스 단계, y축 비용. 막대 = 편차 범위(P{lo}~P{hi}), 점 = 중앙값, 가로선 = 평균."""
+    res = analyze(level, price, scope, event, protect)
+    cur = simulate_stages(level, price, None, event, protect, n=n, seed=11)
+    imp = simulate_stages(level, price, scope, event, protect, n=n, seed=22)
+    m0, m1 = res.base_mean, res.imp_mean
     if cumulative:
-        bm, im = bm.cumsum(), im.cumsum()
-        bs, isd = np.sqrt(res.base_var.cumsum()), np.sqrt(res.imp_var.cumsum())
+        cur, imp = cur.cumsum(axis=0), imp.cumsum(axis=0)
+        m0, m1 = m0.cumsum(), m1.cumsum()
+    sc, si = spread(cur, lo, hi), spread(imp, lo, hi)
+
     ax = ax or plt.subplots(figsize=(9, 4.8))[1]
-    x, w = np.arange(len(STAGES)), 0.38
-    ax.bar(x - w / 2, bm, w, yerr=[np.minimum(bs, bm), bs], capsize=4, color=CUR, label=T("현행", "current"))
-    ax.bar(x + w / 2, im, w, yerr=[np.minimum(isd, im), isd], capsize=4, color=IMP, label=T("편차 개선 후", "soft pity"))
+    x, off, w = np.arange(len(STAGES)), 0.16, 0.14
+    for s, mu, dx, col, lab in ((sc, m0, -off, CUR, T("현행", "current")), (si, m1, off, IMP, T("편차 개선 후", "soft pity"))):
+        ax.bar(x + dx, s[:, 2] - s[:, 0], w, bottom=s[:, 0], color=col, label=lab, zorder=2)
+        ax.hlines(mu, x + dx - w * 0.9, x + dx + w * 0.9, color="#14161c", linewidth=2.2, zorder=3)
+        ax.scatter(x + dx, s[:, 1], s=46, facecolor="white", edgecolor="#14161c", linewidth=1.8, zorder=4)
+    ax.scatter([], [], s=46, facecolor="white", edgecolor="#14161c", linewidth=1.8, label=T("중앙값", "median"))
+    ax.plot([], [], color="#14161c", linewidth=2.2, label=T("평균", "mean"))
+
     labels = [f"{s + 1}" if cumulative else f"{s}→{s + 1}" for s in STAGES]
     ax.set_xticks(x, labels)
     ax.set_xlabel(T("도달 단계 (누적)" if cumulative else "스타포스 강화 단계",
                     "star reached (cumulative)" if cumulative else "star force step"))
-    ax.set_ylabel(T("기대비용 (억 메소)", "expected cost (100M meso)"))
-    sd0, sd1 = res.total_sd
-    ax.set_title(T(f"{level}제 · 장비 시세 {price:g}억 · 표준편차 {sd0:.1f}→{sd1:.1f}억 · 시도비 ×{res.alpha:.3f}",
-                   f"Lv{level} · item {price:g} · SD {sd0:.1f}→{sd1:.1f} · cost ×{res.alpha:.3f}"), fontsize=11)
+    ax.set_ylabel(T(f"비용 (억 메소), 막대 = P{lo}~P{hi}", f"cost (100M meso), bar = P{lo}-P{hi}"))
+    tot_c = spread(cur.sum(axis=0) if not cumulative else cur[-1], lo, hi)
+    tot_i = spread(imp.sum(axis=0) if not cumulative else imp[-1], lo, hi)
+    wc, wi = tot_c[2] - tot_c[0], tot_i[2] - tot_i[0]
+    ax.set_title(T(f"{level}제 · 시세 {price:g}억 · {EVENT_LABEL[event]} · 총비용 P{lo}~P{hi} 폭 {wc:.0f}→{wi:.0f}억 · 시도비 ×{res.alpha:.3f}",
+                   f"Lv{level} · item {price:g} · {event} · total P{lo}-P{hi} width {wc:.0f}→{wi:.0f} · cost ×{res.alpha:.3f}"),
+                 fontsize=10)
+    ax.set_ylim(bottom=0)
+    ax.grid(axis="y", color="#e3e5ea", zorder=0)
     ax.spines[["top", "right"]].set_visible(False)
-    ax.legend(frameon=False)
+    ax.legend(frameon=False, loc="upper left")
     return ax
 
 
-def plot_grid(prices=(5, 10, 20), scope="all", cumulative=False):
+def plot_grid(prices=(5, 10, 20), scope="all", event="none", cumulative=False, protect=False):
     """레벨 4종 × 시세 여러 개를 한 장에 비교한다."""
-    fig, axes = plt.subplots(len(prices), len(LEVELS), figsize=(4.2 * len(LEVELS), 3.4 * len(prices)),
+    fig, axes = plt.subplots(len(prices), len(LEVELS), figsize=(4.4 * len(LEVELS), 3.5 * len(prices)),
                              squeeze=False)
     for i, price in enumerate(prices):
         for j, level in enumerate(LEVELS):
-            ax = plot_stages(level, price, scope, cumulative, ax=axes[i][j])
-            ax.title.set_fontsize(9)
-            ax.tick_params(labelsize=8)
+            ax = plot_stages(level, price, scope, event, cumulative, n=40_000, ax=axes[i][j], protect=protect)
+            ax.set_title(f"{level}{T('제', '')} · {price:g}{T('억', '')} · ×{analyze(level, price, scope, event, protect).alpha:.2f}",
+                         fontsize=10)
+            ax.set_xlabel("")
+            ax.set_ylabel("")
+            ax.tick_params(labelsize=7)
             if i or j:
                 ax.get_legend().remove()
     fig.tight_layout()
     return fig
 
 
-def plot_attainment(level=200, price=5.0, scope="all", n=200_000):
-    """예산별 22성 달성률: 현행 vs 천장."""
+def plot_attainment(level=200, price=5.0, scope="all", event="none", n=200_000, protect=False):
+    """예산별 22성 달성률: 일반 모드(현행) vs 안정 모드(천장)."""
     budgets = np.arange(20, 301, 5)
-    cur = attainment(simulate(level, price, None, n), budgets)
-    imp = attainment(simulate(level, price, scope, n), budgets)
+    cur = attainment(simulate(level, price, None, event, protect, n=n), budgets)
+    imp = attainment(simulate(level, price, scope, event, protect, n=n), budgets)
     fig, ax = plt.subplots(figsize=(9, 4.8))
     ax.plot(budgets, cur, color=CUR, lw=2.5, label=T("현행", "current"))
     ax.plot(budgets, imp, color=IMP, lw=2.5, label=T("편차 개선 후", "soft pity"))
@@ -81,7 +99,8 @@ def plot_attainment(level=200, price=5.0, scope="all", n=200_000):
     ax.text(cross + 3, 5, T(f"교차 약 {cross}억", f"crossover ≈ {cross}"), color="gray")
     ax.set_xlabel(T("예산 (억 메소)", "budget (100M meso)"))
     ax.set_ylabel(T("22성 달성률 (%)", "P(reach 22★) %"))
-    ax.set_title(T(f"{level}제 · 시세 {price:g}억: 예산별 달성률", f"Lv{level} · item {price:g}: attainment by budget"))
+    ax.set_title(T(f"{level}제 · 시세 {price:g}억 · {EVENT_LABEL[event]}: 예산별 달성률",
+                   f"Lv{level} · item {price:g} · {event}: attainment by budget"))
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(frameon=False)
     return fig

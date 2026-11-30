@@ -1,22 +1,22 @@
-"""몬테카를로 시뮬레이션: 분포 지표(P99, CVaR)와 예산별 달성률."""
+"""몬테카를로 시뮬레이션: 단계별 비용 분포, 편차 범위·중앙값, 예산별 달성률."""
 from __future__ import annotations
 
 import numpy as np
 
-from .model import (DESTROY, RECOVERY_COPIES, STAGES, SUCCESS, SCOPES,
-                    analyze, attempt_cost, soft_pity_prob)
+from .model import SCOPES, analyze, soft_pity_prob, stage_inputs
 
 
-def simulate(level: int = 200, price: float = 5.0, scope: str | None = None,
-             n: int = 200_000, seed: int = 2026) -> np.ndarray:
-    """완료 경로 n개의 15→22성 총비용(억)을 반환한다. scope=None이면 현행."""
+def simulate_stages(level: int = 200, price: float = 5.0, scope: str | None = None,
+                    event: str = "none", protect: bool = False,
+                    n: int = 200_000, seed: int = 2026) -> np.ndarray:
+    """단계별 비용 표본 (shape: 7 × n, 억). scope=None이면 현행."""
     rng = np.random.default_rng(seed)
     idx = SCOPES[scope] if scope else ()
-    alpha = analyze(level, price, scope).alpha if scope else 1.0
-    q = DESTROY / (1 - SUCCESS)
-    total = np.zeros(n)
-    for k, s in enumerate(STAGES):
-        p = SUCCESS[k]
+    alpha = analyze(level, price, scope, event, protect).alpha if scope else 1.0
+    P, C, EXTRA, q, R = stage_inputs(level, price, event, protect)
+    out = np.zeros((len(P), n))
+    for k in range(len(P)):
+        p, c = P[k], C[k]
         if k in idx:
             g = np.zeros(n, dtype=int)
             alive = np.ones(n, dtype=bool)
@@ -26,13 +26,23 @@ def simulate(level: int = 200, price: float = 5.0, scope: str | None = None,
                 succ = alive & (rng.random(n) < soft_pity_prob(p, f))
                 alive &= ~succ
                 f += 1
-            c = alpha * attempt_cost(level, s)
+            c *= alpha
         else:
             g = rng.geometric(p, n)
-            c = attempt_cost(level, s)
         b = rng.binomial(g - 1, q[k])
-        total += c * g + RECOVERY_COPIES[k] * price * b
-    return total
+        out[k] = (c + EXTRA[k]) * g + R[k] * b
+    return out
+
+
+def simulate(level: int = 200, price: float = 5.0, scope: str | None = None,
+             event: str = "none", protect: bool = False, n: int = 200_000, seed: int = 2026) -> np.ndarray:
+    """완료 경로 n개의 15→22성 총비용(억)."""
+    return simulate_stages(level, price, scope, event, protect, n, seed).sum(axis=0)
+
+
+def spread(samples: np.ndarray, lo: float = 10, hi: float = 90) -> np.ndarray:
+    """표본 행마다 (하한, 중앙값, 상한) 백분위수. shape: rows × 3."""
+    return np.percentile(samples, [lo, 50, hi], axis=-1).T
 
 
 def summarize(total: np.ndarray) -> dict[str, float]:
@@ -45,3 +55,4 @@ def summarize(total: np.ndarray) -> dict[str, float]:
 def attainment(total: np.ndarray, budgets) -> np.ndarray:
     """예산 안에서 22성을 완료할 확률(%)."""
     return np.array([(total <= b).mean() * 100 for b in budgets])
+

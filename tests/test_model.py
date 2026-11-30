@@ -47,3 +47,42 @@ def test_monte_carlo_matches_analytic():
     assert s0["sd"] == pytest.approx(res.total_sd[0], rel=0.02)
     assert s1["mean"] == pytest.approx(res.total_mean, rel=0.01)
     assert s1["sd"] == pytest.approx(res.total_sd[1], rel=0.02)
+
+
+@pytest.mark.parametrize("event", ["destroy", "cost", "shining"])
+def test_events_lower_mean_and_preserve_it(event):
+    base = analyze(200, 5, "all").total_mean
+    res = analyze(200, 5, "all", event)
+    assert res.total_mean < base
+    assert res.imp_mean.sum() == pytest.approx(res.total_mean, rel=1e-9)
+
+
+def test_spread_narrows_with_soft_pity():
+    from starforce import simulate, spread
+    c = spread(simulate(200, 5, None, n=50_000, seed=3))
+    i = spread(simulate(200, 5, "all", n=50_000, seed=4))
+    assert (i[2] - i[0]) < (c[2] - c[0])
+
+
+@pytest.mark.parametrize("protect", [False, True])
+def test_protect_preserves_mean_and_removes_low_destroys(protect):
+    res = analyze(200, 5, "all", protect=protect)
+    assert res.imp_mean.sum() == pytest.approx(res.total_mean, rel=1e-9)
+    if protect:
+        assert res.total_mean > analyze(200, 5, "all").total_mean
+
+
+def test_sink_and_copies_reference():
+    res = analyze(200, 5, "all")
+    assert res.sink[0] == pytest.approx(92.4, abs=0.1)
+    assert res.sink[1] == pytest.approx(99.4, abs=0.1)
+    assert res.copies[1] < res.copies[0]
+
+
+
+def test_sink_sensitivity_scales_linearly():
+    from starforce import sink_change, total_sink_sensitivity
+    d = sink_change()
+    assert d == pytest.approx(7.6, abs=0.1)
+    sens = total_sink_sensitivity((0.5,))
+    assert sens[0.5] == pytest.approx(d / 2)

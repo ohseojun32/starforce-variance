@@ -4,7 +4,8 @@
 
 - 흡수 마르코프 체인으로 단계별 기대비용과 분산을 **해석적으로** 계산합니다.
 - 몬테카를로 시뮬레이션으로 P99, CVaR95, 예산별 22성 달성률을 구합니다.
-- 장비 레벨(150·180·200·250제)과 장비 시세(5억 단위)를 바꿔 가며 그래프를 그립니다.
+- 장비 레벨(150·180·200·250제), 장비 시세(5억 단위), 썬데이 메이플 이벤트를 바꿔 가며 그래프를 그립니다.
+- 그래프의 막대는 단계별 비용의 **편차 범위(P10~P90)**, 점은 **중앙값**, 가로선은 **평균**입니다. 막대가 짧을수록 운에 덜 좌우됩니다.
 - 브라우저용 계산기(`docs/index.html`)는 GitHub Pages로 바로 공개할 수 있습니다.
 
 ![단계별 기대비용](assets/stages_200_5.png)
@@ -22,6 +23,28 @@
 
 ![예산별 달성률](assets/attainment_200_5.png)
 
+## 메소 소각 영향
+
+천장을 넣으면 같은 기대 총비용 안에서 파괴(장비 소모)가 줄고, 그만큼 시도비로 내는 메소가 늘어납니다.
+
+| 200제·시세 5억·전 구간 | 현행 | 소프트 천장 |
+| --- | ---: | ---: |
+| 시도비 메소 소각 (완료 경로당) | 92.4억 | 99.4억 (+7.6%) |
+| 복구용 장비 소모 | 5.12개 | 3.71개 (−28%) |
+
+게임 전체 메소 소각에서 스타포스가 차지하는 비중은 공개되지 않았습니다. 넥슨은 [2024년 10월 공지](https://maplestory.nexon.com/News/Notice/All/145383)에서 메소 **생산처** 비율만 공개했습니다. 그래서 비중 s를 가정값으로 두고, 완료 경로 수가 변하지 않는다는 가정에서 전체 소각 변화율을 s × 7.6%로 추정합니다.
+
+| 스타포스 소각 비중 s (가정) | 20% | 40% | 60% |
+| --- | ---: | ---: | ---: |
+| 전체 메소 소각 변화 | +1.5% | +3.0% | +4.6% |
+
+```python
+from starforce import total_sink_sensitivity
+print(total_sink_sensitivity((0.2, 0.4, 0.6)))
+```
+
+실측하려면 넥슨 Open API의 스타포스 강화 기록(사용자 API 키 기반, 표본)을 모아 시도당 비용과 이벤트 전후 소모량을 비교하는 방법이 있습니다.
+
 ## 설치와 실행
 
 ```bash
@@ -32,6 +55,9 @@ pip install -r requirements.txt
 python -m starforce --level 200 --price 5               # 단계별 표 + 그래프
 python -m starforce --level 150 --price 20 --cumulative # 누적 보기
 python -m starforce --scope two                         # 19→20, 21→22성에만 천장
+python -m starforce --event shining                     # 썬데이: 파괴 30%↓ + 비용 30%↓
+python -m starforce --range p25-p75                     # 편차 범위를 P25~P75로
+python -m starforce --protect                           # 15~17성 파괴 방지
 python -m starforce --grid --out assets/grid.png        # 레벨 4종 × 시세 5·10·20억
 python -m starforce --budget                            # 예산별 22성 달성률
 pytest                                                  # 테스트
@@ -42,7 +68,10 @@ pytest                                                  # 테스트
 | `--level` | 150, 180, 200, 250 | 장비 레벨 |
 | `--price` | 숫자 (억) | 직전 성수 복구에 쓰는 동일 장비 시세, 5억 단위 권장 |
 | `--scope` | `all`, `two`, `low` | 천장 적용 구간 (전 구간 / 19→20·21→22 / 15→18) |
-| `--cumulative` | | 누적 기대비용으로 보기 |
+| `--event` | `none`, `destroy`, `cost`, `shining` | 썬데이 메이플 (파괴 30%↓ / 비용 30%↓ / 둘 다) |
+| `--range` | `p10-p90`, `p25-p75` | 편차 범위 막대 |
+| `--protect` | | 15→16·16→17·17→18성 파괴 방지 (기본 시도비 200% 추가, 할인·보정 미적용) |
+| `--cumulative` | | 누적 비용으로 보기 |
 | `--out` | 파일 경로 | 그래프를 PNG로 저장 |
 
 Python에서 직접 쓸 수도 있습니다.
@@ -52,7 +81,7 @@ from starforce import analyze, simulate, summarize
 
 res = analyze(level=200, price=5, scope="all")
 print(res.total_mean, res.total_sd, res.alpha)
-print(summarize(simulate(200, 5, "all")))
+print(summarize(simulate(200, 5, "all", event="shining")))
 ```
 
 ## 웹 계산기
@@ -79,7 +108,8 @@ Var[C_k] = c_k²·Var[G] + r_k²·Var[B] + 2·c_k·r_k·q_k·Var[G]
 | 시도비 | 1000 + L³(S+1)^2.7 / D, D 기본 200 (17성 150, 18성 70, 19성 45, 21성 125) | 추정 산식. 200제 17·18·19성 강화 창 금액과 일치 (테스트로 확인) |
 | 복구 장비 수 | 18성 이하 1, 19~20성 2, 21성 3 | [2026년 3월 19일 업데이트](https://maplestory.nexon.com/News/Update/799) |
 
-- 복구 메소, 파괴 방지, MVP·PC방 할인, 썬데이 이벤트는 넣지 않았습니다. 금액은 현행 실비가 아니라 **복구 메소 제외 기준 시나리오**입니다.
+- 썬데이는 파괴 30% 감소(21성 이하, 줄어든 만큼 유지 확률 증가)와 시도비 30% 할인만 반영합니다. 개선안의 시도비 배율은 같은 이벤트 조건의 현행 기대 총비용에 맞춥니다.
+- 복구 메소, 파괴 방지, MVP·PC방 할인은 넣지 않았습니다. 금액은 현행 실비가 아니라 **복구 메소 제외 기준 시나리오**입니다.
 - 파괴되면 항상 직전 성수로 복구한다고 가정합니다(12성 복구, 중도 포기는 제외).
 - 확률·비용은 패치로 바뀔 수 있습니다. `starforce/model.py` 맨 위 상수만 고치면 다시 계산됩니다.
 
@@ -89,6 +119,7 @@ Var[C_k] = c_k²·Var[G] + r_k²·Var[B] + 2·c_k·r_k·q_k·Var[G]
 starforce/
   model.py      해석해: 단계별 평균·분산, 소프트 천장, 시도비 배율 α
   simulate.py   몬테카를로: 총비용 분포, P99·CVaR, 예산별 달성률
+  economy.py    메소 소각 변화율과 전체 소각 민감도
   plot.py       그래프 (한글 글꼴이 있으면 한글, 없으면 영문 라벨)
   __main__.py   명령줄 실행
 tests/          pytest (평균 보존, 표준편차 감소, 해석해-시뮬레이션 일치)
