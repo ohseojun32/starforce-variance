@@ -86,3 +86,24 @@ def test_sink_sensitivity_scales_linearly():
     assert d == pytest.approx(7.6, abs=0.1)
     sens = total_sink_sensitivity((0.5,))
     assert sens[0.5] == pytest.approx(d / 2)
+
+
+@pytest.mark.parametrize("start", [1.0, 1.5, 2.0])
+def test_start_preserves_mean(start):
+    res = analyze(200, 5, "all", start=start)
+    assert res.imp_mean.sum() == pytest.approx(res.total_mean, rel=1e-9)
+
+
+def test_later_start_means_smaller_multiplier():
+    a = [analyze(200, 5, "all", start=s).alpha for s in (1.0, 1.5, 2.0)]
+    assert a[0] > a[1] > a[2] > 1
+    assert a[2] == pytest.approx(1.099, abs=1e-3)
+
+
+def test_start_rounding_first_boosted_attempt():
+    from starforce.model import soft_pity_prob
+    # 2/p: 31.5% 구간은 6회 실패 후 7번째, 15.75% 구간은 13회 실패 후 14번째 시도부터 보정
+    assert soft_pity_prob(0.315, 5, 2.0) == pytest.approx(0.315)
+    assert soft_pity_prob(0.315, 6, 2.0) == pytest.approx(0.63)
+    assert soft_pity_prob(0.1575, 12, 2.0) == pytest.approx(0.1575)
+    assert soft_pity_prob(0.1575, 13, 2.0) == pytest.approx(0.315)

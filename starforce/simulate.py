@@ -8,11 +8,11 @@ from .model import SCOPES, analyze, soft_pity_prob, stage_inputs
 
 def simulate_stages(level: int = 200, price: float = 5.0, scope: str | None = None,
                     event: str = "none", protect: bool = False,
-                    n: int = 200_000, seed: int = 2026) -> np.ndarray:
+                    n: int = 200_000, seed: int = 2026, start: float = 1.0) -> np.ndarray:
     """단계별 비용 표본 (shape: 7 × n, 억). scope=None이면 현행."""
     rng = np.random.default_rng(seed)
     idx = SCOPES[scope] if scope else ()
-    alpha = analyze(level, price, scope, event, protect).alpha if scope else 1.0
+    alpha = analyze(level, price, scope, event, protect, start).alpha if scope else 1.0
     P, C, EXTRA, q, R = stage_inputs(level, price, event, protect)
     out = np.zeros((len(P), n))
     for k in range(len(P)):
@@ -23,7 +23,7 @@ def simulate_stages(level: int = 200, price: float = 5.0, scope: str | None = No
             f = 0
             while alive.any():
                 g[alive] += 1
-                succ = alive & (rng.random(n) < soft_pity_prob(p, f))
+                succ = alive & (rng.random(n) < soft_pity_prob(p, f, start))
                 alive &= ~succ
                 f += 1
             c *= alpha
@@ -35,9 +35,10 @@ def simulate_stages(level: int = 200, price: float = 5.0, scope: str | None = No
 
 
 def simulate(level: int = 200, price: float = 5.0, scope: str | None = None,
-             event: str = "none", protect: bool = False, n: int = 200_000, seed: int = 2026) -> np.ndarray:
+             event: str = "none", protect: bool = False, n: int = 200_000, seed: int = 2026,
+             start: float = 1.0) -> np.ndarray:
     """완료 경로 n개의 15→22성 총비용(억)."""
-    return simulate_stages(level, price, scope, event, protect, n, seed).sum(axis=0)
+    return simulate_stages(level, price, scope, event, protect, n, seed, start).sum(axis=0)
 
 
 def spread(samples: np.ndarray, lo: float = 10, hi: float = 90) -> np.ndarray:

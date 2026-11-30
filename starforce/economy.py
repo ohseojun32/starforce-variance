@@ -10,9 +10,9 @@ from .model import analyze
 
 
 def sink_change(level: int = 200, price: float = 5.0, scope: str = "all",
-                event: str = "none", protect: bool = False) -> float:
+                event: str = "none", protect: bool = False, start: float = 1.0) -> float:
     """완료 경로당 시도비 메소 소각 변화율 (%)."""
-    res = analyze(level, price, scope, event, protect)
+    res = analyze(level, price, scope, event, protect, start)
     return (res.sink[1] / res.sink[0] - 1) * 100
 
 

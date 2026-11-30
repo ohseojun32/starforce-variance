@@ -29,11 +29,11 @@ T = (lambda ko, en: ko) if KO else (lambda ko, en: en)
 
 
 def plot_stages(level=200, price=5.0, scope="all", event="none", cumulative=False,
-                lo=10, hi=90, n=100_000, ax=None, protect=False):
+                lo=10, hi=90, n=100_000, ax=None, protect=False, start=1.0):
     """x축 스타포스 단계, y축 비용. 막대 = 편차 범위(P{lo}~P{hi}), 점 = 중앙값, 가로선 = 평균."""
-    res = analyze(level, price, scope, event, protect)
+    res = analyze(level, price, scope, event, protect, start)
     cur = simulate_stages(level, price, None, event, protect, n=n, seed=11)
-    imp = simulate_stages(level, price, scope, event, protect, n=n, seed=22)
+    imp = simulate_stages(level, price, scope, event, protect, n=n, seed=22, start=start)
     m0, m1 = res.base_mean, res.imp_mean
     if cumulative:
         cur, imp = cur.cumsum(axis=0), imp.cumsum(axis=0)
@@ -82,6 +82,29 @@ def plot_grid(prices=(5, 10, 20), scope="all", event="none", cumulative=False, p
             if i or j:
                 ax.get_legend().remove()
     fig.tight_layout()
+    return fig
+
+
+def plot_starts(level=200, price=5.0, starts=(1.0, 1.5, 2.0), scope="all", event="none",
+                n=300_000, protect=False, mark=80):
+    """천장 시작 시점별 예산-22성 달성률 곡선. mark 예산에 세로선."""
+    budgets = np.arange(20, 301, 5)
+    fig, ax = plt.subplots(figsize=(9, 4.8))
+    cur = attainment(simulate(level, price, None, event, protect, n=n, seed=11), budgets)
+    ax.plot(budgets, cur, color=CUR, lw=2.5, label=T("현행", "current"))
+    shades = {1.0: "#9ec2ff", 1.5: "#5b9bff", 2.0: IMP, 2.5: "#0b3d91"}
+    for st in starts:
+        a = attainment(simulate(level, price, scope, event, protect, n=n, seed=22, start=st), budgets)
+        ax.plot(budgets, a, color=shades.get(st, IMP), lw=3 if st == 2.0 else 1.8,
+                ls="-" if st == 2.0 else "--", label=T(f"천장 시작 {st:g}/p", f"start {st:g}/p"))
+    ax.axvline(mark, ls=":", color="gray")
+    ax.text(mark + 3, 95, T(f"기준 예산 {mark}억", f"reference budget {mark}"), color="gray")
+    ax.set_xlabel(T("예산 (억 메소)", "budget (100M meso)"))
+    ax.set_ylabel(T("22성 달성률 (%)", "P(reach 22★) %"))
+    ax.set_title(T(f"{level}제 · 시세 {price:g}억: 천장 시작 시점별 예산-달성률", f"Lv{level} · item {price:g}: attainment by pity start"))
+    ax.grid(color="#e3e5ea")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(frameon=False, loc="lower right")
     return fig
 
 

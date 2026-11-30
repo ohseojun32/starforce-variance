@@ -58,7 +58,7 @@ th.g{text-align:center;border-bottom:0;padding-bottom:0}
 <body>
 <main class="band">
 <h1>스타포스 단계별 비용 편차: 현행 vs 편차 개선</h1>
-<p class="lead">세로 막대는 비용이 퍼지는 범위, 점은 중앙값, 가로선은 평균이에요. 막대가 짧을수록 운에 덜 좌우돼요. 개선안은 같은 조건에서 15→22성 기대 총비용이 현행과 같도록 시도비를 보정해요.</p>
+<p class="lead">기본 화면은 README 결론의 선정안(천장 시작 2/p)이에요. 세로 막대는 비용이 퍼지는 범위, 점은 중앙값, 가로선은 평균이에요. 막대가 짧을수록 운에 덜 좌우돼요. 개선안은 같은 조건에서 15→22성 기대 총비용이 현행과 같도록 시도비를 보정해요.</p>
 
 <div class="ctrl">
   <div class="grp"><span>장비 레벨</span><div class="seg" id="lvl"></div></div>
@@ -66,6 +66,7 @@ th.g{text-align:center;border-bottom:0;padding-bottom:0}
     <div class="step"><button id="pm" aria-label="5억 내리기">−</button><output id="pv" aria-live="polite">5억</output><button id="pp" aria-label="5억 올리기">+</button></div></div>
   <div class="grp"><span>썬데이 메이플</span><div class="seg" id="evt"></div></div>
   <div class="grp"><span>파괴 방지 (15~17성)</span><div class="seg" id="prot"></div></div>
+  <div class="grp"><span>천장 시작 시점</span><div class="seg" id="start"></div></div>
   <div class="grp"><span>천장 적용 구간</span><div class="seg" id="scope"></div></div>
   <div class="grp"><span>편차 범위</span><div class="seg" id="rng"></div></div>
   <div class="grp"><span>보기</span><div class="seg" id="view"></div></div>
@@ -78,7 +79,7 @@ th.g{text-align:center;border-bottom:0;padding-bottom:0}
 
 <h2>단계별 수치 (억 메소)</h2>
 <div class="scroll"><table id="tbl"></table></div>
-<p class="note">확률: 클라이언트 표시 확률(2026년 11월 기준). 시도비: 1000 + L³(S+1)^2.7 / D 추정 산식(D 기본 200, 17→18성 150, 18→19성 70, 19→20성 45, 21→22성 125). 파괴되면 항상 직전 성수로 복구, 복구비 = 장비 수(18성 이하 1, 19~20성 2, 21성 3) × 장비 시세, 복구 메소는 제외. 썬데이 파괴 30% 감소는 파괴 확률에, 비용 30% 할인은 시도비에 적용하고, 줄어든 파괴만큼 유지 확률이 늘어나요. 파괴 방지는 15→16, 16→17, 17→18성의 파괴를 없애고 기본 시도비의 200%를 더 내며, 이 추가 비용에는 할인과 천장 보정이 적용되지 않아요. 소프트 천장: 실패(파괴 포함)가 1/p회 쌓인 다음 시도부터 실패할 때마다 성공률이 p씩 올라요. 평균은 정확한 계산, 범위·중앙값은 조건마다 몬테카를로 4만 회(고정 시드)로 구해요.</p>
+<p class="note">확률: 클라이언트 표시 확률(2026년 11월 기준). 시도비: 1000 + L³(S+1)^2.7 / D 추정 산식(D 기본 200, 17→18성 150, 18→19성 70, 19→20성 45, 21→22성 125). 파괴되면 항상 직전 성수로 복구, 복구비 = 장비 수(18성 이하 1, 19~20성 2, 21성 3) × 장비 시세, 복구 메소는 제외. 썬데이 파괴 30% 감소는 파괴 확률에, 비용 30% 할인은 시도비에 적용하고, 줄어든 파괴만큼 유지 확률이 늘어나요. 파괴 방지는 15→16, 16→17, 17→18성의 파괴를 없애고 기본 시도비의 200%를 더 내며, 이 추가 비용에는 할인과 천장 보정이 적용되지 않아요. 소프트 천장: 실패(파괴 포함)가 round(k/p)회 쌓인 다음 시도부터 실패할 때마다 성공률이 p씩 올라요. 선정안 2/p는 성공률 31.5% 구간에서 6회 실패 후 7번째 시도, 15.75% 구간에서 13회 실패 후 14번째 시도부터 보정돼요. 평균은 정확한 계산, 범위·중앙값은 조건마다 몬테카를로 4만 회(고정 시드)로 구해서 README 표(30만 회)와 소수점 차이가 날 수 있어요.</p>
 </main>
 
 <script>
@@ -91,22 +92,23 @@ const COP=[1,1,1,1,2,2,3];
 const LEVELS=[150,180,200,250];
 const EVENTS=[{id:'none',label:'없음',dm:1,cm:1},{id:'destroy',label:'파괴 30%↓',dm:.7,cm:1},{id:'cost',label:'비용 30%↓',dm:1,cm:.7},{id:'shining',label:'샤이닝(둘 다)',dm:.7,cm:.7}];
 const PROTS=[{id:'off',label:'끔'},{id:'on',label:'켬'}];
+const STARTS=[{id:'1',label:'1/p (초기안)'},{id:'1.5',label:'1.5/p'},{id:'2',label:'2/p (선정안)'}];
 const SCOPES=[{id:'all',label:'전 구간',idx:[0,1,2,3,4,5,6]},{id:'two',label:'19→20, 21→22성',idx:[4,6]}];
 const RANGES=[{id:'p1090',label:'P10~P90',lo:.1,hi:.9},{id:'p2575',label:'P25~P75',lo:.25,hi:.75}];
 const VIEWS=[{id:'stage',label:'단계별'},{id:'cum',label:'누적'}];
 const N=40000;
-const st={L:200,price:5,evt:'none',prot:'off',scope:'all',rng:'p1090',view:'stage'};
-try{Object.assign(st,JSON.parse(localStorage.getItem('sf-calc3')||'{}'))}catch(e){}
+const st={L:200,price:5,evt:'none',prot:'off',scope:'all',start:'2',rng:'p1090',view:'stage'};
+try{Object.assign(st,JSON.parse(localStorage.getItem('sf-calc4')||'{}'))}catch(e){}
 
 const cost=(L,s)=>(1000+L**3*(s+1)**2.7/(DEN[s]||200))/1e8;
-const softP=(p,f)=>Math.min(1,p+Math.max(0,f-Math.round(1/p)+1)*p);
-function softEG(p){let surv=1,e=0;for(let f=0;f<400&&surv>1e-14;f++){e+=surv;surv*=1-softP(p,f)}return e}
+const softP=(p,f,k)=>Math.min(1,p+Math.max(0,f-Math.round(k/p)+1)*p);
+function softEG(p,k){let surv=1,e=0;for(let f=0;f<400&&surv>1e-14;f++){e+=surv;surv*=1-softP(p,f,k)}return e}
 
 function setup(L,price,ev,prot,idx){
   return ST.map((s,k)=>{const pr=prot&&k<=2,d=pr?0:D0[k]*ev.dm,base=cost(L,s);
     return{s,p:P[k],q:d/(1-P[k]),c:base*ev.cm,extra:pr?2*base:0,r:COP[k]*price,soft:idx.includes(k)}})}
-function solve(rows){
-  rows.forEach(x=>{x.eg0=1/x.p;x.eg1=x.soft?softEG(x.p):1/x.p});
+function solve(rows,k){
+  rows.forEach(x=>{x.eg0=1/x.p;x.eg1=x.soft?softEG(x.p,k):1/x.p});
   const mean0=rows.map(x=>(x.c+x.extra)*x.eg0+x.r*x.q*(x.eg0-1));
   const base=mean0.reduce((a,b)=>a+b,0);
   let fixed=0,ins=0;rows.forEach(x=>{fixed+=x.extra*x.eg1+x.r*x.q*(x.eg1-1)+(x.soft?0:x.c*x.eg1);if(x.soft)ins+=x.c*x.eg1});
@@ -117,11 +119,11 @@ function solve(rows){
   return{base,alpha,mean0,mean1,sink0,sink1,cop0,cop1}}
 
 function rngf(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
-function sample(rows,alpha,useSoft,seed){
+function sample(rows,alpha,useSoft,seed,k){
   const R=rngf(seed);
   return rows.map(x=>{const arr=new Float64Array(N),soft=useSoft&&x.soft,c=(soft?alpha*x.c:x.c)+x.extra,lnq=Math.log(1-x.p);
     for(let i=0;i<N;i++){let g,b=0;
-      if(soft){g=0;let f=0;for(;;){g++;if(R()<softP(x.p,f))break;f++}}
+      if(soft){g=0;let f=0;for(;;){g++;if(R()<softP(x.p,f,k))break;f++}}
       else g=Math.max(1,Math.ceil(Math.log(1-R())/lnq));
       if(x.q>0)for(let j=1;j<g;j++)if(R()<x.q)b++;
       arr[i]=c*g+x.r*b}
@@ -131,10 +133,10 @@ const qt=(s,p)=>s[Math.min(s.length-1,Math.floor(p*(s.length-1)))];
 
 let memo={key:'',res:null};
 function compute(){
-  const key=[st.L,st.price,st.evt,st.prot,st.scope].join('|');if(memo.key===key)return memo.res;
+  const key=[st.L,st.price,st.evt,st.prot,st.scope,st.start].join('|');if(memo.key===key)return memo.res;
   const ev=EVENTS.find(e=>e.id===st.evt)||EVENTS[0],sc=SCOPES.find(s=>s.id===st.scope)||SCOPES[0];
-  const rows=setup(st.L,st.price,ev,st.prot==='on',sc.idx);const sol=solve(rows);
-  const cur=sample(rows,1,false,11),imp=sample(rows,sol.alpha,true,22);
+  const k=+st.start;const rows=setup(st.L,st.price,ev,st.prot==='on',sc.idx);const sol=solve(rows,k);
+  const cur=sample(rows,1,false,11,k),imp=sample(rows,sol.alpha,true,22,k);
   const cum=arrs=>{let acc=new Float64Array(N);return arrs.map(a=>{acc=acc.map((v,i)=>v+a[i]);return acc})};
   const curC=cum(cur),impC=cum(imp);
   memo={key,res:{rows,ev,...sol,sC:cur.map(sorted),sI:imp.map(sorted),cC:curC.map(sorted),cI:impC.map(sorted)}};return memo.res}
@@ -166,9 +168,9 @@ function drawMain(pts){
 
 let last=null;
 function render(){
-  try{localStorage.setItem('sf-calc3',JSON.stringify(st))}catch(e){}
+  try{localStorage.setItem('sf-calc4',JSON.stringify(st))}catch(e){}
   seg($('lvl'),LEVELS,'L',v=>`${v}제`);seg($('evt'),EVENTS,'evt',v=>v.label);seg($('prot'),PROTS,'prot',v=>v.label);
-  seg($('scope'),SCOPES,'scope',v=>v.label);seg($('rng'),RANGES,'rng',v=>v.label);seg($('view'),VIEWS,'view',v=>v.label);
+  seg($('scope'),SCOPES,'scope',v=>v.label);seg($('start'),STARTS,'start',v=>v.label);seg($('rng'),RANGES,'rng',v=>v.label);seg($('view'),VIEWS,'view',v=>v.label);
   $('pv').textContent=`${st.price}억`;
   const m=compute(),rg=RANGES.find(r=>r.id===st.rng)||RANGES[0],cum=st.view==='cum',narrow=$('chart').clientWidth<520;
   $('rnglab').textContent=`막대 = ${rg.label} (유저 ${Math.round((rg.hi-rg.lo)*100)}%가 이 안에 있어요)`;

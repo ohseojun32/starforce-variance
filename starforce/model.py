@@ -1,8 +1,10 @@
 """스타포스 15→22성 강화 비용 모델 (해석해).
 
 현행 규칙: 실패해도 단계 유지, 파괴되면 직전 성수로 복구(장비 + 메소).
-단계 k의 시도 횟수 G_k는 기하분포, 파괴 횟수 B_k | G_k ~ Bin(G_k - 1, q_k).
-소프트 천장: 실패(파괴 포함)가 round(1/p)회 쌓인 다음 시도부터 실패마다 성공률이 p씩 오른다.
+현행: 시도마다 성공 확률이 일정하므로 단계 k의 시도 횟수 G_k는 기하분포.
+천장안: 누적 실패 횟수별 성공 확률로 G_k의 분포를 정확히 계산한다.
+두 경우 모두 파괴 횟수 B_k | G_k ~ Bin(G_k - 1, q_k).
+소프트 천장: 실패(파괴 포함)가 round(start/p)회 쌓인 다음 시도부터 실패마다 성공률이 p씩 오른다.
 """
 from __future__ import annotations
 
@@ -34,9 +36,13 @@ def attempt_cost(level: int, stage: int) -> float:
     return (1000 + level**3 * (stage + 1) ** 2.7 / COST_DENOM.get(stage, 200)) / 1e8
 
 
-def soft_pity_prob(p: float, fails: int) -> float:
-    """실패 fails회 뒤 다음 시도의 성공 확률."""
-    m = round(1 / p)
+def soft_pity_prob(p: float, fails: int, start: float = 1.0) -> float:
+    """실패 fails회 뒤 다음 시도의 성공 확률.
+
+    실패가 round(start/p)회 쌓인 다음 시도부터 실패마다 성공률이 p씩 오른다.
+    예) start=2: 31.5% 구간은 6회 실패 후 7번째 시도, 15.75% 구간은 13회 실패 후 14번째 시도부터 보정.
+    """
+    m = round(start / p)
     return min(1.0, p + max(0, fails - m + 1) * p)
 
 
@@ -45,11 +51,11 @@ def geometric_moments(p: float) -> tuple[float, float]:
     return 1 / p, (1 - p) / p**2
 
 
-def soft_pity_moments(p: float, tol: float = 1e-14) -> tuple[float, float]:
+def soft_pity_moments(p: float, start: float = 1.0, tol: float = 1e-14) -> tuple[float, float]:
     """소프트 천장 시도 횟수의 정확한 평균과 분산."""
     surv, e1, e2, f = 1.0, 0.0, 0.0, 0
     while surv > tol:
-        sp = soft_pity_prob(p, f)
+        sp = soft_pity_prob(p, f, start)
         g = f + 1
         e1 += g * surv * sp
         e2 += g * g * surv * sp
@@ -101,7 +107,7 @@ PROTECT_STAGES = (0, 1, 2)  # 15→16, 16→17, 17→18성 파괴 방지 (기본
 
 
 def analyze(level: int = 200, price: float = 5.0, scope: str | tuple[int, ...] = "all",
-            event: str = "none", protect: bool = False) -> Result:
+            event: str = "none", protect: bool = False, start: float = 1.0) -> Result:
     """레벨, 장비 시세(억), 천장 적용 구간을 받아 현행과 개선안을 계산한다.
 
     개선안의 시도비 배율 alpha는 같은 이벤트 조건에서 15→22성 기대 총비용이 현행과 같도록 정한다.
@@ -110,7 +116,7 @@ def analyze(level: int = 200, price: float = 5.0, scope: str | tuple[int, ...] =
     p, c, extra, q, r = stage_inputs(level, price, event, protect)
 
     base = [stage_cost_moments(c[k] + extra[k], r[k], q[k], *geometric_moments(p[k])) for k in range(7)]
-    soft = [soft_pity_moments(p[k]) if k in idx else geometric_moments(p[k]) for k in range(7)]
+    soft = [soft_pity_moments(p[k], start) if k in idx else geometric_moments(p[k]) for k in range(7)]
 
     target = sum(m for m, _ in base)
     fixed = sum(extra[k] * soft[k][0] + r[k] * q[k] * (soft[k][0] - 1) for k in range(7))
