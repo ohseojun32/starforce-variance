@@ -16,6 +16,7 @@ def main():
     ap.add_argument("--event", choices=EVENTS, default="none",
                     help="썬데이: none, destroy(파괴 30%%↓), cost(비용 30%%↓), shining(둘 다)")
     ap.add_argument("--protect", action="store_true", help="15~17성 파괴 방지 (기본 시도비 200%% 추가)")
+    ap.add_argument("--compare", action="store_true", help="현행 / 전 구간 / 두 구간 천장 비교표 출력")
     ap.add_argument("--range", choices=("p10-p90", "p25-p75"), default="p10-p90", help="편차 범위 막대")
     ap.add_argument("--cumulative", action="store_true", help="누적 기대비용으로 보기")
     ap.add_argument("--grid", action="store_true", help="레벨 4종 × 시세 5·10·20억 비교")
@@ -38,10 +39,23 @@ def main():
         print(f"{s:>3}→{s + 1:<3} {res.base_mean[k]:>10.2f} {np.sqrt(res.base_var[k]):>9.2f}"
               f" {res.imp_mean[k]:>10.2f} {np.sqrt(res.imp_var[k]):>9.2f}")
 
+    if a.compare:
+        from .simulate import attainment, simulate, summarize
+        print("\n시나리오           표준편차   P99   CVaR95   달성률(80/120/160억)    시도비 배율   소각   복구장비")
+        for sc in (None, "all", "two"):
+            t = simulate(a.level, a.price, sc, a.event, a.protect)
+            s = summarize(t)
+            att = attainment(t, (80, 120, 160))
+            r = analyze(a.level, a.price, sc or "all", a.event, a.protect)
+            name = {None: "현행", "all": "전 구간 천장", "two": "두 구간 천장"}[sc]
+            mult = 1.0 if sc is None else r.alpha
+            sink, cop = (r.sink[0], r.copies[0]) if sc is None else (r.sink[1], r.copies[1])
+            print(f"{name:<12} {s['sd']:>8.1f} {s['p99']:>6.1f} {s['cvar95']:>7.1f}   "
+                  f"{att[0]:>5.1f}/{att[1]:>5.1f}/{att[2]:>5.1f}%   ×{mult:.3f}   {sink:>6.1f} {cop:>6.2f}")
     if a.grid:
         fig = plot_grid(scope=a.scope, event=a.event, cumulative=a.cumulative, protect=a.protect)
     elif a.budget:
-        fig = plot_attainment(a.level, a.price, a.scope, a.event, protect=a.protect)
+        fig = plot_attainment(a.level, a.price, (a.scope, "two") if a.scope == "all" else (a.scope,), a.event, protect=a.protect)
     else:
         fig = plot_stages(a.level, a.price, a.scope, a.event, a.cumulative, lo, hi, protect=a.protect).figure
         fig.tight_layout()

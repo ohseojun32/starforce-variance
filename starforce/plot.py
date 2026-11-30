@@ -85,22 +85,32 @@ def plot_grid(prices=(5, 10, 20), scope="all", event="none", cumulative=False, p
     return fig
 
 
-def plot_attainment(level=200, price=5.0, scope="all", event="none", n=200_000, protect=False):
-    """예산별 22성 달성률: 일반 모드(현행) vs 안정 모드(천장)."""
+def plot_attainment(level=200, price=5.0, scopes=("all", "two"), event="none", n=200_000, protect=False):
+    """예산별 22성 달성률: 현행 vs 천장안(들). 첫 번째 천장안과 현행의 교차 예산을 표시."""
+    if isinstance(scopes, str):
+        scopes = (scopes,)
     budgets = np.arange(20, 301, 5)
     cur = attainment(simulate(level, price, None, event, protect, n=n), budgets)
-    imp = attainment(simulate(level, price, scope, event, protect, n=n), budgets)
+    names = {"all": T("전 구간 천장", "soft pity (all)"), "two": T("두 구간 천장", "soft pity (19-20, 21-22)"),
+             "low": T("15→18성 천장", "soft pity (15-18)")}
+    colors = {"all": IMP, "two": "#7fb0ff", "low": "#9b8cff"}
     fig, ax = plt.subplots(figsize=(9, 4.8))
     ax.plot(budgets, cur, color=CUR, lw=2.5, label=T("현행", "current"))
-    ax.plot(budgets, imp, color=IMP, lw=2.5, label=T("편차 개선 후", "soft pity"))
-    diff = imp - cur
+    first = None
+    for sc in scopes:
+        imp = attainment(simulate(level, price, sc, event, protect, n=n), budgets)
+        ax.plot(budgets, imp, color=colors.get(sc, IMP), lw=2.5, ls="-" if first is None else "--", label=names.get(sc, sc))
+        if first is None:
+            first = imp
+    diff = first - cur
     cross = budgets[np.argmax((diff > 0) & (budgets > budgets[np.argmin(diff)]))]
-    ax.axvline(cross, ls="--", color="gray")
+    ax.axvline(cross, ls=":", color="gray")
     ax.text(cross + 3, 5, T(f"교차 약 {cross}억", f"crossover ≈ {cross}"), color="gray")
     ax.set_xlabel(T("예산 (억 메소)", "budget (100M meso)"))
     ax.set_ylabel(T("22성 달성률 (%)", "P(reach 22★) %"))
-    ax.set_title(T(f"{level}제 · 시세 {price:g}억 · {EVENT_LABEL[event]}: 예산별 달성률",
+    ax.set_title(T(f"{level}제 · 시세 {price:g}억 · {EVENT_LABEL[event]}: 예산별 22성 달성률",
                    f"Lv{level} · item {price:g} · {event}: attainment by budget"))
+    ax.grid(color="#e3e5ea")
     ax.spines[["top", "right"]].set_visible(False)
-    ax.legend(frameon=False)
+    ax.legend(frameon=False, loc="lower right")
     return fig
